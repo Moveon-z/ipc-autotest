@@ -137,6 +137,7 @@ async function loadJobs(){
     const tr=make('tr',''),device=make('div',r.device);
     device.append(make('small',r.category+' · '+r.level));
     const buttons=actions(button('详情',()=>showResult(r.id)));
+    if(r.report)buttons.prepend(button('查看报告',()=>location.hash='reports/'+r.report));
     if(['queued','running','retry'].includes(r.state))buttons.append(button('取消',async()=>{
       await api('/agent',{op:'cancel',id:r.id});await loadJobs();
     }));

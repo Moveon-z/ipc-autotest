@@ -1,5 +1,6 @@
 """Local task index. Raw files and JSONL remain the source of truth."""
 import segments
+import reports
 import rules
 from contextlib import contextmanager
 from datetime import datetime
@@ -47,6 +48,7 @@ class Library:
             CREATE TABLE IF NOT EXISTS reviews(
               id INTEGER PRIMARY KEY,event INTEGER,at TEXT,author TEXT,status TEXT,note TEXT);
             ''')
+            db.executescript(reports.DDL)
             names={col[1] for col in db.execute("PRAGMA table_info(events)")}
             for key,default in [('level','P1'),('rule',''),('revision',0)]:
                 if key not in names:
@@ -56,6 +58,7 @@ class Library:
             db.execute("UPDATE events SET level='P2' WHERE revision=0 AND kind='错误日志'")
             db.execute("CREATE INDEX IF NOT EXISTS event_match ON events(run,rule,signature,id)")
             store.rules=rules.read(db)
+            reports.migrate(self,db)
             for r in sorted(store.runs.values(),key=lambda r:r.meta['started'],reverse=True):
                 self.remember(db,r.meta)
 
@@ -243,7 +246,7 @@ class Library:
             args=[]
             if page=='events':
                 table='events'
-                cols='id,run,name,kind,first,last,n,hits,status,level,rule,revision'
+                cols='id,run,name,kind,first,last,n,hits,status,level,rule,revision,(SELECT count(*) FROM reports WHERE event=events.id) reports'
                 order='last DESC,id DESC'
                 for key in ('name','status','run','level'):
                     if q.get(key):

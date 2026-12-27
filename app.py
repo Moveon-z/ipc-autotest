@@ -5,6 +5,7 @@ import tempfile
 import zipfile
 import vault
 import dispatch
+import reports
 import rules
 import segments
 import sqlite3
@@ -63,6 +64,9 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size <= 1048576:
                 return self.send_error(413)
             body = json.loads(self.rfile.read(size))
+            if url.path=='/report-review':
+                reports.review(lib,body)
+                return self.send_data({'ok':True})
             if url.path=='/rules':
                 return self.send_data(rules.api(lib,body))
             if url.path=='/agent':
@@ -90,6 +94,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_data(rules.api(lib,{}))
         if url.path=='/agent':
             return self.send_data(manager.dispatcher.api({}))
+        if url.path=='/reports':
+            doc=reports.query(lib,{k:v[0] for k,v in q.items()})
+            ext=q.get('download',[''])[0]
+            if ext in ('html','json') and 'uid' in doc:
+                data=reports.render(doc) if ext=='html' else json.dumps(doc,ensure_ascii=False,indent=2).encode()
+                self.send_response(200)
+                self.send_header('Content-Type','application/octet-stream')
+                self.send_header('Content-Disposition','attachment; filename="'+reports.title(doc)+'.'+ext+'"')
+                self.send_header('Cache-Control','no-store')
+                self.send_header('Content-Length',str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            return self.send_data(doc)
         if url.path=='/space':
             return self.send_data(manager.space())
         if url.path=='/storage':
@@ -154,7 +172,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(buf)
                     size-=len(buf)
             return
-        files = {'/automation.js':('automation.js','application/javascript'),'/storage.js':('storage.js','application/javascript'),'/pages.js':('pages.js','application/javascript'), '/':('index.html','text/html'), '/ui.js':('ui.js','application/javascript'),
+        files = {'/reports.js':('reports.js','application/javascript'),'/automation.js':('automation.js','application/javascript'),'/storage.js':('storage.js','application/javascript'),'/pages.js':('pages.js','application/javascript'), '/':('index.html','text/html'), '/ui.js':('ui.js','application/javascript'),
                  '/style.css':('style.css','text/css')}
         if url.path in files:
             name, mime = files[url.path]

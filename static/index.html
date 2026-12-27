@@ -1,7 +1,7 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>IPC · 串口采集工作台</title><link rel="stylesheet" href="/style.css"><script defer src="/ui.js"></script><script defer src="/pages.js"></script><script defer src="/storage.js"></script><script defer src="/automation.js"></script></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>IPC · 串口采集工作台</title><link rel="stylesheet" href="/style.css"><script defer src="/ui.js"></script><script defer src="/pages.js"></script><script defer src="/storage.js"></script><script defer src="/automation.js"></script><script defer src="/reports.js"></script></head>
 <body>
-<header><div class="brand"><svg width="34" height="34" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="2" y="5" width="28" height="21" rx="5"/><circle cx="16" cy="15.5" r="6"/><path d="M10 30h12M25 9h2"/></svg>IPC 测试工作台</div><div class="tabs"><a href="#home">采集总览</a><a href="#fleet">设备管理</a><a href="#events">异常事件中心</a><a href="#rules">异常规则</a><a href="#agents">Agent 调度</a><a href="#archive">日志管理</a><a href="#storage">数据管理</a></div><span id="health" class="push">正在连接…</span></header>
+<header><div class="brand"><svg width="34" height="34" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="2" y="5" width="28" height="21" rx="5"/><circle cx="16" cy="15.5" r="6"/><path d="M10 30h12M25 9h2"/></svg>IPC 测试工作台</div><div class="tabs"><a href="#home">采集总览</a><a href="#fleet">设备管理</a><a href="#events">异常事件中心</a><a href="#rules">异常规则</a><a href="#agents">Agent 调度</a><a href="#reports">分析报告</a><a href="#archive">日志管理</a><a href="#storage">数据管理</a></div><span id="health" class="push">正在连接…</span></header>
 <main>
 <div id="notice" hidden role="status"></div>
 <div id="warning" role="alert" hidden></div>
@@ -137,6 +137,39 @@
 </form></dialog>
 </div>
 <dialog id="jobDialog"><div class="row"><h2 id="jobTitle"></h2><button class="push" id="closeJob">关闭</button></div><p id="jobHint" class="sub"></p><pre id="jobOutput"></pre><button class="primary wide" id="sendJob">确认提交</button></dialog>
+<div id="reports" hidden>
+<div id="reportList">
+<div class="row title"><div><h1>分析报告</h1><div class="sub">按事件保存每次分析，复核记录独立保留。连接测试不生成报告。</div></div><button class="push" id="reportReload">刷新报告</button></div>
+<div id="reportStats" class="agentStatus"></div>
+<section class="sheet">
+<form class="row controls" id="reportFilters">
+<input type="search" id="reportTerm" placeholder="设备、项目、版本或报告关键词" aria-label="搜索报告">
+<select id="reportLevel" aria-label="严重等级"><option value="">全部等级</option><option>P0</option><option>P1</option><option>P2</option></select>
+<select id="reportStatus" aria-label="复核状态"><option value="">全部复核状态</option><option>待复核</option><option>已采纳</option><option>需修正</option></select>
+<select id="reportAgent" aria-label="来源"><option value="">全部来源</option><option value="codex">Codex</option><option value="claude">Claude Code</option><option value="dsh">DeepSeek Harness</option><option value="demo">本地模拟</option></select>
+<label>从 <input type="date" id="reportFrom"></label><label>至 <input type="date" id="reportTo"></label>
+<button class="primary">查询</button><button type="button" id="reportClear">重置</button></form>
+<div class="row"><span id="reportScope" class="sub"></span><span id="reportTotal" class="sub push"></span></div>
+<div class="scroll"><table><thead><tr><th>异常与摘要</th><th>设备 / 等级</th><th>生成时间</th><th>来源</th><th>报告状态</th><th>操作</th></tr></thead><tbody id="reportRows"></tbody></table></div>
+<div class="row pager"><button id="reportPrev">上一页</button><button id="reportNext">下一页</button></div>
+</section>
+</div>
+<div id="reportView" hidden>
+<div class="row title"><button id="reportBack">← 报告列表</button><small id="reportNumber"></small><a class="push" id="getJSON" download>导出 JSON</a><a class="primary" id="getHTML" download>下载离线报告</a></div>
+<section class="reportHeader"><div class="row"><span id="reportPriority"></span><h1 id="reportTitle"></h1><span id="reportBadge" class="push"></span></div>
+<div class="sub" id="reportBy"></div><dl id="reportMeta"></dl><div id="reportAlert"></div><small id="reportFolder"></small></section>
+<div class="reportGrid">
+<section id="analysisBody"></section>
+<div>
+<section class="reportCard"><div class="row"><h2>日志证据</h2><button id="openLog" class="push">查看原文 ↗</button></div><small>提交时的脱敏片段，点击左侧行号可定位。</small><div id="evidenceRows" class="trace" tabindex="0"></div></section>
+<section class="reportCard"><h2>报告复核</h2><small>仅评价本次分析，不改变异常事件处理状态。</small>
+<form id="reportReview"><div class="fields"><label>复核结果<select id="reportVerdict"><option>待复核</option><option>已采纳</option><option>需修正</option></select></label><label>复核人<input id="reportAuthor" maxlength="40" required placeholder="姓名或工号"></label></div>
+<label>复核意见<textarea rows="2" id="reportNote" maxlength="2000" placeholder="补充实际根因、验证结果或关联单号"></textarea></label>
+<button class="primary">保存复核</button></form><div id="reportHistory"></div></section>
+</div>
+</div>
+</div>
+</div>
 <footer><span id="folder"></span><span>只接收 · 不向设备发送命令</span></footer>
 </main>
 <dialog id="setup"><form id="form">
@@ -149,7 +182,7 @@
 </form></dialog>
 <dialog id="inspect"><div class="row"><h2 id="issueTitle"></h2><button class="push" id="closeInspect">关闭</button></div><small id="issueMeta"></small>
 <div class="console"><div class="bar row">首次命中前后各 10 行<span class="push" id="lineLabel"></span></div><div class="trace" id="context"></div></div>
-<div class="row"><a id="evidence" download>下载现场</a><button id="allLog">查看完整任务</button><button id="requestAgent">预览并提交 Agent</button><button id="popIssue">独立监视 ↗</button></div>
+<div class="row"><a id="evidence" download>下载现场</a><button id="allLog">查看完整任务</button><button id="eventReports" hidden>分析报告</button><button id="requestAgent">预览并提交 Agent</button><button id="popIssue">独立监视 ↗</button></div>
 <form id="reviewForm"><div class="fields"><label>复核结果<select id="verdict"><option>待复核</option><option>已确认</option><option>误报</option><option>暂缓</option></select></label><label>复核人<input id="author" maxlength="40" required placeholder="姓名或工号"></label></div>
 <label>备注<input id="memo" maxlength="1000" placeholder="记录判断依据或下一步安排"></label>
 <button class="primary wide">保存复核</button></form><div id="history"></div></dialog>

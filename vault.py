@@ -17,6 +17,7 @@ from contextlib import closing
 from capture import Store, ACTIVE, ROOT, stamp, BAUDS, ALERT
 from library import Library, STATES
 import segments
+import reports
 import rules
 
 MB=1024**2
@@ -228,7 +229,7 @@ class Vault:
         for f in self.root.iterdir():
             if f.is_symlink() or f.name.startswith('workbench.db'):
                 continue
-            if f.is_dir() and (f.name in ('incidents','backups') or f.name in self.store.runs):
+            if f.is_dir() and (f.name in ('incidents','backups','reports') or f.name in self.store.runs):
                 shutil.copytree(f,dest/f.name,ignore=lambda d,names:[n for n in names if (Path(d)/n).is_symlink()])
             elif f.name=='policy.json':
                 shutil.copy2(f,dest/f.name)
@@ -264,12 +265,13 @@ class Vault:
         temp=dest.with_suffix('.part')
         try:
             with self.lib.db() as db,zipfile.ZipFile(temp,'x',zipfile.ZIP_DEFLATED,allowZip64=True) as z:
+                reports.export_records(db,z,rid)
                 if not rid:
                     from dispatch import config
                     settings=config(db)
                     manifest['dispatcher']=dict(settings,enabled=False,path='')
                     with z.open('jobs.jsonl','w',force_zip64=True) as stream:
-                        for row in db.execute('''SELECT j.device,j.category,j.level,j.backend,j.source,j.state,
+                        for row in db.execute('''SELECT j.id,j.device,j.category,j.level,j.backend,j.source,j.state,
                             j.created,j.started,j.finished,j.attempt,j.output,j.reason,e.run,e.n
                             FROM jobs j LEFT JOIN events e ON e.id=j.event ORDER BY j.id'''):
                             stream.write((json.dumps(dict(row),ensure_ascii=False)+'\n').encode())
@@ -340,7 +342,7 @@ class Vault:
                 atomic(work/key/'meta.json',m)
             for entry in z.infolist():
                 name=entry.filename
-                if name in ('manifest.json','jobs.jsonl'):
+                if name in ('manifest.json','jobs.jsonl','reports.jsonl'):
                     continue
                 bits=name.split('/')
                 if len(bits)==3 and bits[0]=='incidents' and bits[1] in expected and re.fullmatch(r'\d+\.json',bits[2]):
@@ -377,6 +379,7 @@ class Vault:
                     if type(configuration['version'])!=int:
                         raise ValueError('无效规则版本')
                     db.execute("INSERT OR REPLACE INTO options VALUES('rules',?)",(json.dumps(configuration),))
+                jobmap={}
                 if restore and 'dispatcher' in info:
                     from dispatch import validate as validate_agent
                     settings=validate_agent(dict(info['dispatcher'],enabled=False,path=''))
@@ -388,8 +391,12 @@ class Vault:
                             if job['state'] not in ('done','failed','cancelled','skipped'):
                                 job.update(state='cancelled',reason='恢复时不自动重新提交')
                             columns='device,category,level,backend,source,state,created,started,finished,attempt,output,reason'
-                            db.execute('INSERT INTO jobs(event,'+columns+') VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                            restored_job=db.execute('INSERT INTO jobs(event,'+columns+') VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
                                 (event[0] if event else None,*(job[k] for k in columns.split(','))))
+                            if 'id' in job:
+                                jobmap[job['id']]=restored_job.lastrowid
+                reports.import_records(db,z,jobmap)
+                reports.migrate(lib,db)
                 for p in info['profiles']:
                     if not restore:
                         break
@@ -429,6 +436,8 @@ class Vault:
                         run=Store(self.root).runs[key]
                         for row in src.execute('SELECT * FROM events'):
                             eid=db.execute('INSERT INTO events(run,name,kind,signature,first,last,n,hits,status,level,rule,revision) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',tuple(row)[1:]).lastrowid
+                            for report in src.execute('SELECT document,notes FROM reports WHERE event=?',(row[0],)):
+                                reports.insert(db,None,eid,json.loads(report[0]),json.loads(report[1]))
                             for rev in src.execute('SELECT at,author,status,note FROM reviews WHERE event=?',(row[0],)):
                                 db.execute('INSERT INTO reviews(event,at,author,status,note) VALUES(?,?,?,?,?)',(eid,*rev))
                         for table in ('offsets','marks'):
@@ -553,6 +562,7 @@ class Vault:
                             self.scheduled()
                         except Exception as exc:
                             self.auto_error='自动维护失败：'+str(exc)
+                    reports.archive(self.lib)
                     self.maintenance=''
             except Exception as exc:
                 self.maintenance='数据维护异常：'+str(exc)

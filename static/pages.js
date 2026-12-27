@@ -90,7 +90,7 @@ async function loadEvents(){
   for(const e of data.rows){
     const row=make('tr',''),r=runs.find(r=>r.id===e.run);
     cell(row,actions(make('span',e.level,'severity '+e.level),make('b',e.kind)),r?sourceLabel(r):e.name,dt(e.first),dt(e.last),String(e.hits),
-      make('span',e.status,'badge '+(e.status==='待复核'?'pending':e.status==='已确认'?'running':'')),button('查看与复核',()=>inspect(e)));
+      make('span',e.status,'badge '+(e.status==='待复核'?'pending':e.status==='已确认'?'running':'')),actions(button('查看与复核',()=>inspect(e)),...(e.reports?[button('报告 '+e.reports,()=>location.hash='reports/event/'+e.id)]:[])));
     rows.append(row);
   }
   if(!data.rows.length)emptyTable('eventRows',7,'暂时没有符合条件的异常事件');
@@ -114,7 +114,10 @@ function trace(id,rows,target){
   box.scrollTop=0;
 }
 async function inspect(e){
-  issue=e;$('evidence').href='/evidence?run='+e.run+'&n='+e.n;
+  issue=e;
+  $('eventReports').hidden=!e.reports;set('eventReports','报告 · '+e.reports);
+  $('eventReports').onclick=()=>{$('inspect').close();location.hash='reports/event/'+e.id};
+  $('evidence').href='/evidence?run='+e.run+'&n='+e.n;
   const [ctx,hist]=await Promise.all([query('/logs',{run:e.run,around:e.n}),query('/history',{id:e.id})]);
   set('issueTitle',e.name+' · '+e.kind);
   set('issueMeta',e.level+' · '+(e.revision?'规则 v'+e.revision:'历史规则')+' · '+dt(e.first)+' 至 '+dt(e.last)+'　共 '+e.hits+' 次 · 规则命中，需人工判断');
@@ -176,10 +179,11 @@ $('exportPage').onclick=()=>{
 let page='home';
 const route=guard(async()=>{
   const [name,id,line]=location.hash.slice(1).split('/');
-  const tabs=['home','fleet','events','archive','storage','rules','agents'];
+  const tabs=['home','fleet','events','archive','storage','rules','agents','reports'];
   page=!pinned&&tabs.includes(name)?name:'home';
   for(const tab of tabs)$(tab).hidden=tab!==page;
   document.querySelectorAll('.tabs a').forEach(a=>a.classList.toggle('on',a.hash==='#'+page));
+  if(page==='reports')await reportRoute(id,line);
   if(page==='rules')await loadRules();
   if(page==='agents')await loadJobs();
   if(page==='storage')await loadStorage();
