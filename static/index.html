@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>IPC · 串口采集工作台</title><link rel="stylesheet" href="/style.css"><script defer src="/ui.js"></script><script defer src="/pages.js"></script><script defer src="/storage.js"></script><script defer src="/automation.js"></script></head>
+<body>
+<header><div class="brand"><svg width="34" height="34" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="2" y="5" width="28" height="21" rx="5"/><circle cx="16" cy="15.5" r="6"/><path d="M10 30h12M25 9h2"/></svg>IPC 测试工作台</div><div class="tabs"><a href="#home">采集总览</a><a href="#fleet">设备管理</a><a href="#events">异常事件中心</a><a href="#rules">异常规则</a><a href="#agents">Agent 调度</a><a href="#archive">日志管理</a><a href="#storage">数据管理</a></div><span id="health" class="push">正在连接…</span></header>
+<main>
+<div id="notice" hidden role="status"></div>
+<div id="warning" role="alert" hidden></div>
+<div id="home">
+<div class="row title"><div><h1>采集总览</h1><div class="sub" id="sync">本机服务</div></div>
+<button class="push" id="quick">体验模拟采集</button><button class="primary" id="new">＋ 新建采集</button></div>
+<nav id="stats" aria-label="筛选采集任务"></nav>
+<div class="layout">
+<section class="left"><div class="row sectionHead"><h2 id="listTitle">设备任务</h2><span class="sub push">最新优先</span></div><div id="devices"></div></section>
+<section id="viewer">
+<div id="blank"><svg width="84" height="84" viewBox="0 0 84 84" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"><rect x="9" y="11" width="66" height="49" rx="8"/><path d="M21 27l10 9-10 9m18 0h17M42 60v12m-14 0h28"/></svg><h2>等待第一条串口日志</h2><p>没有接入摄像头？用模拟设备体验实时采集与日志回放。</p><button class="primary" id="demo">启动模拟设备</button></div>
+<div id="panel" hidden>
+<div class="row"><h2 id="name"></h2><span id="state"></span><button id="pop" class="push">独立监视 ↗</button><button id="stop" class="danger">结束采集</button></div>
+<div class="sub" id="info"></div><div id="problem" hidden></div>
+<div class="row tools"><input type="search" id="search" placeholder="搜索当前窗口日志" aria-label="搜索当前窗口日志"><label class="check"><input type="checkbox" id="only"> 仅异常</label><button id="pause">暂停显示</button><a id="download" download>下载原始日志</a></div>
+<div class="console"><div class="row bar"><b id="mode">实时接收</b><span id="counter" class="push"></span></div><div id="output" tabindex="0" aria-label="串口日志"></div></div>
+<div class="row sub bottom"><span id="summary"></span><button class="push" id="latest">回到最新 ↓</button></div>
+</div>
+</section></div>
+</div>
+<div id="fleet" hidden>
+<div class="row title"><div><h1>设备管理</h1><div class="sub">维护串口配置，按设备开始下一次采集</div></div><button class="primary push" id="addProfile">＋ 登记设备</button></div>
+<div class="row controls"><input id="deviceQuery" type="search" placeholder="设备编号、端口或型号"><label class="check"><input type="checkbox" id="archived"> 查看已归档</label><span class="push sub" id="fleetCount"></span></div>
+<div class="tiles" id="tiles"></div>
+</div>
+<div id="events" hidden>
+<div class="row title"><div><h1>异常事件中心</h1><div class="sub">按任务规则归并重复日志 · 点击查看上下文</div></div><button class="push" id="refreshEvents">刷新事件</button></div>
+<section class="sheet"><div class="row controls"><select id="eventDevice" aria-label="筛选设备"></select><select id="levelFilter" aria-label="异常级别"><option value="">全部等级</option><option>P0</option><option>P1</option><option>P2</option></select><select id="reviewFilter" aria-label="复核状态"><option value="">全部复核状态</option><option>待复核</option><option>已确认</option><option>误报</option><option>暂缓</option></select><span class="sub push" id="eventCount"></span></div>
+<div class="scroll"><table><thead><tr><th>异常类型</th><th>设备 / 来源</th><th>首次发生</th><th>最后发生</th><th>命中</th><th>状态</th><th>操作</th></tr></thead><tbody id="eventRows"></tbody></table></div>
+<div class="row pager"><button id="eventPrev">上一页</button><button id="eventNext">下一页</button></div></section>
+</div>
+<div id="archive" hidden>
+<div class="row title"><div><h1>日志管理</h1><div class="sub">按任务检索已保存的日志，时间使用采集电脑的本地时间</div></div><button class="push" id="backList" hidden>返回任务列表</button></div>
+<section class="sheet" id="logList"><div class="row controls"><input type="search" id="runQuery" placeholder="设备、项目、型号或版本"><select id="runType" aria-label="采集来源"><option value="">全部来源</option><option value="sim">模拟</option><option value="real">实机</option></select><label>开始日期 <input id="day" type="date"></label><button id="clearRuns">重置</button><small class="push" id="totalSize"></small></div>
+<div class="scroll"><table><thead><tr><th>设备 / 来源</th><th>开始时间</th><th>状态</th><th>日志行</th><th>异常行</th><th>原始大小</th><th>操作</th></tr></thead><tbody id="runRows"></tbody></table></div></section>
+<section class="sheet" id="browse" hidden>
+<div class="row"><h2 id="runTitle"></h2><a class="push" id="rawFile" download>下载原始日志</a></div><small id="runMeta"></small>
+<form class="row controls" id="find"><input type="search" id="term" placeholder="在整个任务中搜索"><label>从 <input type="datetime-local" id="from"></label><label>至 <input type="datetime-local" id="to"></label><label class="check"><input id="alarm" type="checkbox"> 仅异常</label><button class="primary">查询</button><button type="button" id="resetSearch">重置</button></form>
+<div class="console"><div class="bar row"><span id="range"></span><span class="push">行号 · 时间 · 内容</span></div><div class="trace" id="logRows"></div></div>
+<div class="row pager"><button id="exportPage">导出本页文本</button><button class="push" id="logPrev">上一页</button><button id="logNext">下一页</button></div>
+</section>
+</div>
+<div id="storage" hidden>
+<div class="row title"><div><h1>数据管理</h1><div class="sub" id="dataRoot"></div></div><button id="reloadData" class="push">刷新容量</button></div>
+<section class="capacity">
+<div><small>数据盘可用空间</small><h2 id="freeDisk"></h2><progress id="meter" max="100"></progress><div class="sub" id="diskStatus"></div></div>
+<div><small>任务日志占用</small><h2 id="logSize"></h2><small id="taskCount"></small></div>
+<div><small>独立现场</small><h2 id="caseSize"></h2><small id="safeCount"></small></div>
+<div><small>备份及导出</small><h2 id="backupSize"></h2><small id="dbSize"></small></div>
+</section>
+<div class="row subnav" id="categories"><button data-key="policyPane">存储策略</button><button data-key="lifecycle">历史与清理</button><button data-key="packages">备份与恢复</button><button data-key="catalog">产品项目</button></div>
+<div id="dataStatus" role="status"></div>
+<div id="policyPane" class="dataPane">
+<form id="strategy"><div class="row full"><button class="primary" id="saveStrategy">保存存储策略</button><span class="sub" id="configHint"></span></div>
+<section><h2>日志分卷与空间告警</h2><p class="sub">分卷和现场范围用于新任务，磁盘阈值保存后立即生效。</p>
+<div class="fields"><label>每卷上限（MiB）<input type="number" id="segmentMB"></label><label class="check"><input id="daily" type="checkbox"> 每日零点后新建分卷</label>
+<label>低于此空间提醒（GiB）<input type="number" id="warnGB"></label><label>剩余空间停采线（MiB）<input type="number" id="reserveMB"></label></div>
+<h2>异常现场保护</h2><div class="fields"><label>命中前保留行数<input type="number" id="before"></label><label>命中后保留行数<input type="number" id="after"></label></div>
+<small>命中行始终保存。含异常的整次任务不参与清理。</small></section>
+<section><h2>历史保留</h2><p class="sub">按结束时间计算。自动维护只在服务运行且没有采集任务时执行。</p>
+<div class="fields"><label>压缩起始天数<input type="number" id="packDays"></label><label>正常任务保留天数<input type="number" id="keepDays"></label></div>
+<label class="check"><input type="checkbox" id="autoPack"> 自动压缩已结束的历史日志</label>
+<label class="check danger"><input type="checkbox" id="autoClean"> 自动永久清理过期且未受保护的正常任务</label>
+<hr><h2>数据目录</h2><label>目标位置（选择空目录或填写新路径）<input id="movePath" placeholder="本机绝对路径"></label>
+<div class="row"><button id="pickData" type="button">浏览目录</button><button id="migrate" type="button">复制并切换</button></div>
+<small>校验通过后立即切换。旧目录不会自动删除。</small></section>
+
+</form></div>
+<section id="lifecycle" class="dataPane" hidden>
+<div class="row"><h2>历史任务</h2><button id="preview" class="danger push">预览过期清理</button><button id="importFile">导入任务包</button></div>
+<p class="sub">异常、中断、手动保护和进行中的任务不允许清理。压缩后仍可查阅与下载原始日志。</p>
+<div class="scroll"><table><thead><tr><th>设备 / 项目</th><th>开始时间</th><th>原始分卷</th><th>磁盘占用</th><th>保留状态</th><th>操作</th></tr></thead><tbody id="lifeRows"></tbody></table></div>
+</section>
+<section id="packages" class="dataPane" hidden>
+<div class="row"><h2>本机备份</h2><button id="restoreFile" class="push">从 ZIP 恢复完整备份</button><button id="backupNow" class="primary">立即完整备份</button></div>
+<p class="sub">恢复到新目录并切换，原库不覆盖。只导入可信工作台 ZIP。备份包含明文日志，建议另存至其他磁盘。</p>
+<form id="backupSettings">
+<div class="row"><label class="grow">备份与导出位置（留空使用默认目录）<input id="backupPath"></label><button type="button" id="pickBackup">浏览目录</button></div>
+<div class="row"><label class="check"><input type="checkbox" id="autoBackup"> 自动完整备份</label><label>间隔天数 <input type="number" id="backupDays"></label><button>保存备份策略</button></div></form>
+<p id="actualBackup" class="sub"></p>
+<div class="scroll"><table><thead><tr><th>类型</th><th>文件</th><th>大小</th><th>操作</th></tr></thead><tbody id="bundleRows"></tbody></table></div>
+</section>
+<section id="catalog" class="dataPane" hidden>
+<h2>产品项目与版本</h2><small>每个项目维护一组默认版本。登记设备和新建采集时可套用并单独修改，历史任务保留当时版本。</small>
+<form class="row controls" id="projectForm"><label>项目名称<input id="prName" required maxlength="60"></label><label>产品型号<input id="prModel" maxlength="60"></label><label>硬件版本<input id="prHW" maxlength="60"></label><label>固件版本<input id="prFW" maxlength="60"></label><button class="primary">保存项目</button><button type="reset">清空</button></form>
+<div class="scroll"><table><thead><tr><th>项目</th><th>型号</th><th>硬件版本</th><th>固件版本</th><th>操作</th></tr></thead><tbody id="projectRows"></tbody></table></div>
+</section>
+<input type="file" id="zipInput" hidden accept=".zip">
+<dialog id="picker"><div class="row"><h2>选择本机目录</h2><button class="push" id="closePicker">取消</button></div><div id="shortcuts" class="row"></div><div id="folderName"></div><div id="children"></div><button id="pickHere" class="primary wide">使用此目录</button></dialog>
+<dialog id="confirmClean"><h2>清理预览</h2><p id="cleanSummary"></p><div id="cleanList"></div><div class="row"><button id="cancelClean">返回</button><button class="danger push" id="applyClean">永久删除所选任务</button></div></dialog>
+</div>
+<div id="rules" hidden>
+<div class="row title"><div><h1>异常规则</h1><div id="ruleCount" class="sub"></div></div><button class="push" id="tryAll">试匹配</button><button id="restoreDefaults">恢复内置</button><button class="primary" id="createRule">＋ 新建规则</button></div>
+<section class="sheet">
+<div class="row"><h2>匹配顺序</h2><small>从上到下，首条命中生效。新配置只用于下一次采集。</small><button id="reloadRules" class="push">刷新</button></div>
+<div class="scroll"><table><thead><tr><th>顺序</th><th>规则 / 项目</th><th>匹配内容</th><th>等级</th><th>归并窗口</th><th>申请唤醒</th><th>启用</th><th>操作</th></tr></thead><tbody id="ruleRows"></tbody></table></div>
+</section>
+<dialog id="editor"><div class="row"><h2 id="editTitle">编辑规则</h2><button class="push" id="closeRule">关闭</button></div>
+<form id="ruleForm">
+<div id="ruleInputs">
+<div class="fields"><label>规则名称<input id="ruleName" required maxlength="48" placeholder="例如 录像写入失败"></label><label>严重等级<select id="severity"><option value="P0">P0 · 严重</option><option value="P1">P1 · 重要</option><option value="P2">P2 · 提醒</option></select></label></div>
+<div class="fields"><label>匹配方式<select id="ruleType"><option value="keyword">包含关键词</option><option value="regex">简化正则</option></select></label><label>适用项目<input id="ruleProject" maxlength="60" list="projectNames" placeholder="留空适用所有项目"></label></div>
+<label>匹配内容<input id="rulePattern" required maxlength="128" placeholder="例如 SD write failed"></label>
+<small id="regexHelp" hidden>支持字符集、边界和单个量词，例如 frame=\d+。不支持分组或分支。</small>
+<label>排除关键词<input id="exclude" maxlength="128" placeholder="含此文字时跳过本条规则，继续匹配下一条"></label>
+<div class="fields"><label>归并窗口（秒）<input id="mergeSec" type="number" min="1" max="86400" required></label><label>唤醒所需命中次数<input id="hits" type="number" min="1" max="1000" required></label></div>
+<div class="row"><label class="check"><input id="ruleOn" type="checkbox">启用</label><label class="check"><input id="caseFold" type="checkbox">忽略大小写</label><label class="check"><input id="canWake" type="checkbox">允许自动唤醒</label></div>
+</div>
+<div id="tryInput"><label>试匹配日志<textarea id="sample" rows="3" maxlength="32768" placeholder="粘贴日志，最多试匹配前 100 行"></textarea></label><label id="testProjectLabel">测试项目<input id="testProject" list="projectNames"></label><div id="matches"></div></div>
+<div class="row"><button id="checkRule" type="button">试匹配</button><small>不会创建事件或调用 Agent</small><button class="primary push" id="commitRule">保存规则</button></div>
+</form></dialog></div>
+<div id="agents" hidden>
+<div class="row title"><div><h1>Agent 调度</h1><div class="sub">工作台只负责唤醒外部程序，模型和登录由 Agent 管理。</div></div><span class="push badge" id="dispatchState"></span><button id="testCall">测试调用</button><button id="agentOptions" class="primary">调度设置</button></div>
+<div class="agentStatus" id="jobStats"></div>
+<section class="sheet"><div class="row"><h2>任务队列</h2><small>最近 100 条 · 每 2 秒更新</small><button class="push" id="loadJobs">刷新</button></div>
+<p class="sub" id="dispatchInfo"></p><div class="scroll"><table><thead><tr><th>时间</th><th>设备 / 事件</th><th>Agent</th><th>来源</th><th>状态</th><th>尝试</th><th>说明</th><th>操作</th></tr></thead><tbody id="jobRows"></tbody></table></div></section>
+<dialog id="agentEditor"><div class="row"><h2>调度设置</h2><button id="closeAgent" class="push">关闭</button></div>
+<form id="agentForm">
+<div class="row"><label class="check"><input id="agentOn" type="checkbox">启用异常唤醒</label><span class="push sub">仅处理新事件</span></div>
+<div class="row"><label class="grow">执行程序<select id="provider"><option value="demo">本地模拟 · 不联网</option><option value="codex">Codex CLI</option><option value="claude">Claude Code CLI</option><option value="dsh">DeepSeek Harness · headless</option></select></label><button type="button" id="probe">检测程序</button></div>
+<label id="binaryWrap">程序路径<input id="binary" placeholder="留空自动检测，或填写可执行文件的绝对路径"></label>
+<div id="probeResult" class="sub"></div>
+<div class="row" id="chooseLevels">自动触发等级<label class="check"><input type="checkbox" value="P0">P0</label><label class="check"><input type="checkbox" value="P1">P1</label><label class="check"><input type="checkbox" value="P2">P2</label></div>
+<div class="fields">
+<label>同设备同规则冷却（分钟）<input id="cooldown" type="number" min="0" max="1440" required></label>
+<label>最多并发任务<input id="concurrency" type="number" min="1" max="4" required></label>
+<label>调用超时（秒）<input id="timeout" type="number" min="5" max="1800" required></label>
+<label>自动任务失败重试次数<input id="retries" type="number" min="0" max="3" required></label>
+<label>最多等待后续日志（秒）<input id="wait" type="number" min="0" max="300" required></label>
+<label>每小时自动任务上限<input id="limit" type="number" min="1" max="200" required></label></div>
+<label>分析任务模板<textarea id="template" rows="3" maxlength="2000" required></textarea></label>
+<p id="agentHint" class="sub"></p><button class="primary wide">保存调度设置</button>
+</form></dialog>
+</div>
+<dialog id="jobDialog"><div class="row"><h2 id="jobTitle"></h2><button class="push" id="closeJob">关闭</button></div><p id="jobHint" class="sub"></p><pre id="jobOutput"></pre><button class="primary wide" id="sendJob">确认提交</button></dialog>
+<footer><span id="folder"></span><span>只接收 · 不向设备发送命令</span></footer>
+</main>
+<dialog id="setup"><form id="form">
+<div class="row"><h2 id="formTitle">新建采集</h2><button type="button" class="push" id="cancel" aria-label="关闭">✕</button></div>
+<div class="fields"><label>采集来源<select id="source"><option value="sim">模拟串口</option><option value="real">实际串口</option></select></label><label>设备编号<input id="device" required maxlength="40" placeholder="例如 IPC-001"></label></div>
+<div class="row"><label class="grow">串口<select id="port" required></select></label><button type="button" id="refresh">重新检测</button></div>
+<div class="fields"><label>波特率<select id="baud"></select></label><label>日志编码<select id="encoding"><option value="utf-8">UTF-8</option><option value="gb18030">GB18030 / GBK</option></select></label>
+<label>产品项目<input id="project" maxlength="60" list="projectNames" placeholder="输入或选择项目"><datalist id="projectNames"></datalist></label><label>硬件版本<input id="hardware" maxlength="60"></label><label>产品型号（选填）<input id="model" maxlength="60"></label><label>固件版本（选填）<input id="firmware" maxlength="60"></label></div>
+<p id="hint"></p><div id="formError" role="alert"></div><button class="primary wide" id="start">开始采集</button>
+</form></dialog>
+<dialog id="inspect"><div class="row"><h2 id="issueTitle"></h2><button class="push" id="closeInspect">关闭</button></div><small id="issueMeta"></small>
+<div class="console"><div class="bar row">首次命中前后各 10 行<span class="push" id="lineLabel"></span></div><div class="trace" id="context"></div></div>
+<div class="row"><a id="evidence" download>下载现场</a><button id="allLog">查看完整任务</button><button id="requestAgent">预览并提交 Agent</button><button id="popIssue">独立监视 ↗</button></div>
+<form id="reviewForm"><div class="fields"><label>复核结果<select id="verdict"><option>待复核</option><option>已确认</option><option>误报</option><option>暂缓</option></select></label><label>复核人<input id="author" maxlength="40" required placeholder="姓名或工号"></label></div>
+<label>备注<input id="memo" maxlength="1000" placeholder="记录判断依据或下一步安排"></label>
+<button class="primary wide">保存复核</button></form><div id="history"></div></dialog>
+</body></html>
