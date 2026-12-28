@@ -37,7 +37,7 @@ class ReportTest(unittest.TestCase):
         self.v.sync()
 
     def vault(self,name):
-        store=Store(self.path/name)
+        store=Store(self.path/name,dev=True)
         return Vault(SimpleNamespace(store=store,library=Library(store)),self.path/(name+'.json'))
 
     def finish(self):
@@ -144,3 +144,48 @@ class ReportTest(unittest.TestCase):
         self.d.api(dict(op='test'))
         self.finish()
         self.assertEqual(reports.query(self.v.lib,{})['total'],0)
+
+    def test_omitted_rows_render_and_transfer(self):
+        r=self.v.store.runs[self.runid]
+        with (r.path/'serial.raw').open('ab') as raw,(r.path/'lines.jsonl').open('ab') as log:
+            for _ in range(5):
+                line='ERROR VENC timeout repeat\n'
+                raw.write(line.encode())
+                r.append(log,line)
+            r.meta['bytes']=raw.tell()
+            r.save()
+        self.v.sync()
+        self.finish()
+        doc=self.first()
+        self.assertEqual(doc['format'],'structured')
+        self.assertTrue(any(row.get('omitted') for row in doc['rows']))
+        html=reports.render(doc).decode('utf8')
+        self.assertIn('已折叠',html)
+        package=self.v.package(self.v.action(dict(op='export',id=self.runid)))
+        new=self.vault('target_omitted')
+        new.action(dict(op='import'),package)
+        imported=self.first(new)
+        self.assertEqual(imported['rows'],doc['rows'])
+
+    def test_delete_report_and_cascade(self):
+        self.finish()
+        reports.archive(self.v.lib)
+        doc=self.first()
+        html_path=self.v.root/'reports'/(doc['uid']+'.html')
+        self.assertTrue(html_path.is_file())
+        self.v.action(dict(op='delete_report',uid=doc['uid']))
+        self.assertFalse(html_path.is_file())
+        self.assertEqual(reports.query(self.v.lib,{})['total'],0)
+        self.assertEqual(len(self.v.lib.query('events',{})['rows']),1)
+        # Re-generate report then cascade-delete entire run
+        preview=self.d.api(dict(op='preview',event=1))
+        self.d.api(dict(op='manual',event=1,token=preview['token']))
+        self.finish()
+        reports.archive(self.v.lib)
+        doc2=self.first()
+        html2=self.v.root/'reports'/(doc2['uid']+'.html')
+        self.assertTrue(html2.is_file())
+        self.v.action(dict(op='delete_runs',ids=[self.runid],force=True))
+        self.assertFalse(html2.is_file())
+        self.assertEqual(reports.query(self.v.lib,{})['total'],0)
+        self.assertEqual(self.v.lib.query('events',{})['rows'],[])

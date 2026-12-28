@@ -137,3 +137,32 @@ class StorageTest(unittest.TestCase):
         for bad in [dict(keepDays=10),dict(reserveMB=20000),dict(segmentMB=0),dict(before=-1)]:
             with self.assertRaises(ValueError):
                 self.m.save(dict(DEFAULT,**bad))
+
+    def test_manual_delete_runs_and_events(self):
+        real=self.record(True)
+        real.meta['sim']=False
+        real.save()
+        self.m.lib.review(dict(id=1,status='已确认',author='QA',note='核实'))
+        sim_run=self.record(False)
+        # Non-dev mode rejects clean_sim
+        with self.assertRaises(ValueError):
+            self.m.action(dict(op='clean_sim'))
+        # Guarded real run with alerts requires force=True
+        preview=self.m.action(dict(op='delete_preview',ids=[real.meta['id']]))
+        self.assertTrue(preview['guarded'])
+        self.assertEqual(preview['events'],1)
+        with self.assertRaises(ValueError):
+            self.m.action(dict(op='delete_runs',ids=[real.meta['id']],force=False))
+        # Delete single event keeps original raw log intact
+        self.m.action(dict(op='delete_events',ids=[1]))
+        self.assertEqual(self.m.lib.query('events',{})['rows'],[])
+        self.assertFalse((self.root/'incidents'/real.meta['id']/'8.json').exists())
+        self.assertTrue((real.path/'serial.raw').is_file())
+        # Force delete real run removes directory & metadata
+        self.m.action(dict(op='delete_runs',ids=[real.meta['id']],force=True))
+        self.assertNotIn(real.meta['id'],self.m.store.runs)
+        self.assertFalse(real.path.exists())
+        # Dev mode allows clean_sim
+        self.m.store.dev=True
+        self.m.action(dict(op='clean_sim'))
+        self.assertNotIn(sim_run.meta['id'],self.m.store.runs)

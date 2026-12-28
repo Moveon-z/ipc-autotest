@@ -18,7 +18,7 @@ function editRule(rule){
     severity:r.level,mergeSec:r.window,hits:r.threshold,exclude:r.exclude}))$(id).value=v;
   $('ruleOn').checked=r.enabled;$('caseFold').checked=r.ignoreCase;$('canWake').checked=r.wake;
   $('regexHelp').hidden=r.mode!=='regex';
-  $('sample').value='[SIM] ERROR VENC timeout frame=7';set('matches','');
+  $('sample').value='ERROR VENC timeout frame=7';set('matches','');
   $('editor').showModal();getProjects().catch(()=>{});
 }
 function paintRules(){
@@ -73,14 +73,14 @@ function agentDraft(){
   return obj;
 }
 function describeAgent(){
-  const demo=$('provider').value==='demo';$('binaryWrap').hidden=demo;
+  const demo=devMode&&$('provider').value==='demo';$('binaryWrap').hidden=demo;
   set('probeResult','');
-  set('agentHint',(demo?'模拟程序仅验证本地唤醒流程，不产生模型费用。':'实机日志片段会交给外部 CLI，可能发送至其服务商并产生费用。模拟设备不会自动触发真实 CLI。')+
+  set('agentHint',(demo?'模拟程序仅验证本地唤醒流程，不产生模型费用。':'实机日志片段会交给外部 CLI，可能发送至其服务商并产生费用。'+(devMode?'模拟设备不会自动触发真实 CLI。':''))+
    ' 修改配置会取消旧的排队任务，关闭开关还会停止正在运行的任务。');
 }
 $('agentOptions').onclick=()=>{
   const c=dispatchSettings;if(!c)return;
-  $('agentOn').checked=c.enabled;$('provider').value=c.backend;$('binary').value=c.path;$('template').value=c.template;
+  $('agentOn').checked=c.enabled;$('provider').value=(!devMode&&c.backend==='demo')?'codex':c.backend;$('binary').value=c.path;$('template').value=c.template;
   document.querySelectorAll('#chooseLevels input').forEach(el=>el.checked=c.levels.includes(el.value));
   for(const key of agentNumbers)$(key).value=c[key];
   describeAgent();$('agentEditor').showModal();
@@ -99,7 +99,7 @@ $('agentForm').onsubmit=guard(async e=>{
 });
 $('testCall').onclick=guard(async()=>{
   const real=dispatchSettings.backend!=='demo';
-  if(real&&!confirm('将使用固定的模拟日志调用一次 '+agentNames[dispatchSettings.backend]+'，可能产生费用。继续吗？'))return;
+  if(real&&!confirm('将使用固定示例日志调用一次 '+agentNames[dispatchSettings.backend]+'，可能产生费用。继续吗？'))return;
   await api('/agent',{op:'test',confirmed:real});await loadJobs();
 });
 function showJob(title,hint,text,submit){
@@ -122,18 +122,22 @@ async function showResult(id){
 }
 async function loadJobs(){
   const seq=++jobSeq;
-  const {settings:c,counts:n,rows,error}=await api('/agent');
+  const {settings:c,counts:n,rows,error,dev}=await api('/agent');
   if(seq!==jobSeq)return;
+  if(typeof dev==='boolean')applyDev(dev);
   dispatchSettings=c;
-  set('dispatchState',(c.enabled?'已启用':'已关闭')+' · '+agentNames[c.backend]);
-  $('dispatchState').className='push badge '+(c.enabled?'running':'');
+  const backendLabel=(!devMode&&c.backend==='demo')?'未选择外部 CLI':agentNames[c.backend];
+  set('dispatchState',(c.enabled&&backendLabel!=='未选择外部 CLI'?'已启用':'已关闭')+' · '+backendLabel);
+  $('dispatchState').className='push badge '+(c.enabled&&backendLabel!=='未选择外部 CLI'?'running':'');
   set('dispatchInfo',error||('自动触发 '+c.levels.join(' / ')+'　·　冷却 '+c.cooldown+' 分钟　·　并发 '+c.concurrency+'　·　超时 '+c.timeout+' 秒　·　每小时最多 '+c.limit+' 个自动任务'));
   $('jobStats').replaceChildren();
   for(const [name,count] of [['等待处理',(n.queued||0)+(n.retry||0)],['执行中',n.running],['已完成',n.done],['失败',n.failed]]){
     const card=make('section','','row');card.append(make('span',name),make('b',String(count||0),'push'));$('jobStats').append(card);
   }
   const box=$('jobRows');box.replaceChildren();
-  for(const r of rows){
+  const stateFilter=$('jobStateFilter').value;
+  const shown=stateFilter?rows.filter(r=>r.state===stateFilter):rows;
+  for(const r of shown){
     const tr=make('tr',''),device=make('div',r.device);
     device.append(make('small',r.category+' · '+r.level));
     const buttons=actions(button('详情',()=>showResult(r.id)));
@@ -142,11 +146,21 @@ async function loadJobs(){
       await api('/agent',{op:'cancel',id:r.id});await loadJobs();
     }));
     if(['skipped','failed','cancelled'].includes(r.state))buttons.append(button('重试',()=>r.event?submitEvent(r.event):$('testCall').click()));
+    if(['done','skipped','failed','cancelled'].includes(r.state))buttons.append(button('删除',async()=>{
+      if(!confirm('删除这条调度记录？已生成的分析报告不会被删除。'))return;
+      await api('/agent',{op:'delete',id:r.id});await loadJobs();notify('调度记录已删除');
+    },'danger'));
     cell(tr,new Date(r.created*1000).toLocaleString('zh-CN',{hour12:false}),device,agentNames[r.backend],sources[r.source],
       make('span',jobLabels[r.state],'badge '+(r.state==='done'?'running':r.state==='failed'?'failed':'')),String(r.attempt),r.reason||'—',buttons);
     box.append(tr);
   }
-  if(!rows.length)emptyTable('jobRows',8,'暂无任务。点击“测试调用”可用示例日志检查完整调度流程。');
+  if(!shown.length)emptyTable('jobRows',8,rows.length?'当前筛选状态下没有调度记录':'暂无任务。点击“测试调用”可用示例日志检查完整调度流程。');
 }
 $('loadJobs').onclick=guard(loadJobs);
+$('jobStateFilter').onchange=guard(loadJobs);
+$('pruneJobs').onclick=guard(async()=>{
+  if(!confirm('清理所有失败、已跳过、已取消以及连接测试记录？排队中、执行中和已完成的正常事件任务会保留。'))return;
+  const res=await api('/agent',{op:'prune'});
+  await loadJobs();notify('已清理 '+(res.deleted||0)+' 条调度记录');
+});
 setInterval(()=>{if(page==='agents'&&!document.hidden&&!document.querySelector('dialog[open]'))loadJobs().catch(()=>set('dispatchInfo','暂时无法获取任务状态'))},2000);

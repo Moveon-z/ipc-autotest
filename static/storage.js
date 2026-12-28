@@ -93,13 +93,19 @@ function paintLife(){
     pin.hidden=!!r.alerts||r.state!=='done';
     const pack=button(t.packed?'已压缩':'压缩',()=>execute({op:'pack',id:r.id}));
     pack.disabled=!t.canPack;
+    const del=button('删除',()=>confirmDeleteRuns([r.id],loadStorage),'danger');
+    del.disabled=active(r);
     const status=r.alerts?'异常保护':r.state!=='done'?label[r.state]:r.pinned?'手动保护':t.eligible?'可清理':'保留中';
     cell(row,title,dt(r.started),String(t.parts),units(t.size),make('span',status,'badge '+(t.eligible?'pending':'running')),
-      actions(pin,pack,button('导出任务包',async()=>{if(await execute({op:'export',id:t.id}))showPane('packages')})));
+      actions(pin,pack,button('导出任务包',async()=>{if(await execute({op:'export',id:t.id}))showPane('packages')}),del));
     box.append(row);
   }
   if(!box.children.length)emptyTable('lifeRows',6,'暂时没有采集任务');
 }
+$('cleanSim').onclick=()=>{
+  if(!devMode)return;
+  if(confirm('永久删除所有已结束的模拟采集任务及其事件、报告和日志？'))execute({op:'clean_sim'});
+};
 $('preview').onclick=guard(async()=>{
   await loadStorage();
   const rows=storage.tasks.filter(t=>t.eligible);
@@ -151,16 +157,19 @@ function paintProjects(items){
   for(const p of items){
     const tr=make('tr','');
     const edit=button('编辑',()=>{
-      $('prName').value=p.name;$('prModel').value=p.model;$('prHW').value=p.hardware;$('prFW').value=p.firmware;$('prName').focus();
+      $('prName').value=p.name;$('prModel').value=p.model;$('prHW').value=p.hardware;$('prFW').value=p.firmware;$('prNotes').value=p.notes||'';$('prName').focus();
     });
     const drop=button('移除模板',()=>{if(confirm('移除项目模板？历史数据不会改变。'))return execute({...p,op:'project',archive:true})});
-    cell(tr,p.name,p.model||'—',p.hardware||'—',p.firmware||'—',actions(edit,drop));box.append(tr);
+    const note=p.notes||'';
+    const noteEl=make('span',note.length>50?note.slice(0,50)+'…':(note||'—'));
+    if(note)noteEl.title=note;
+    cell(tr,p.name,p.model||'—',p.hardware||'—',p.firmware||'—',noteEl,actions(edit,drop));box.append(tr);
   }
-  if(!items.length)emptyTable('projectRows',5,'填写上方信息，建立第一个项目模板');
+  if(!items.length)emptyTable('projectRows',6,'填写上方信息，建立第一个项目模板');
 }
 $('projectForm').onsubmit=async e=>{
   e.preventDefault();
-  const p={name:$('prName').value.trim(),model:$('prModel').value,hardware:$('prHW').value,firmware:$('prFW').value};
+  const p={name:$('prName').value.trim(),model:$('prModel').value,hardware:$('prHW').value,firmware:$('prFW').value,notes:$('prNotes').value};
   if(storage.projects.some(x=>x.name===p.name)&&!confirm('替换同名项目的默认版本？历史任务不变。'))return;
   if(await execute({...p,op:'project'}))$('projectForm').reset();
 };

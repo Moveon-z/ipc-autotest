@@ -19,7 +19,7 @@ class CaptureTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.store = Store(Path(temp.name))
+        self.store = Store(Path(temp.name), dev=True)
         self.addCleanup(self.store.close)
         self.cfg = dict(name='IPC-01', port='SIM-01', baud=115200, encoding='utf-8')
 
@@ -65,3 +65,11 @@ class CaptureTest(unittest.TestCase):
             self.assertEqual((r.path/'serial.raw').read_bytes(),b''.join(chunks))
             self.assertEqual([row[2] for row in r.read(0)['rows']],['prefix 中','ERROR �','end'])
             self.assertEqual(r.meta['alerts'],1)
+
+    def test_sim_blocked_without_dev(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        prod = Store(Path(temp.name))
+        self.assertFalse(prod.dev)
+        with self.assertRaises(ValueError):
+            prod.start(self.cfg)

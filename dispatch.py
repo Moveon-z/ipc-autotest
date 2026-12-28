@@ -17,16 +17,16 @@ from rules import LEVELS
 
 DEFAULT=dict(enabled=False,backend='demo',path='',levels=['P0','P1'],cooldown=30,
              concurrency=1,timeout=300,retries=0,wait=10,limit=20,
-             template='请用中文分析 IPC 故障，按行号列出证据、可能原因及下一步只读排查建议。明确区分已确认事实与假设。')
+             template='请用中文分析 IPC（网络摄像头）设备串口故障，按行号列出证据、可能原因及下一步只读排查建议。明确区分已确认事实与假设。')
 LIMITS=dict(cooldown=(0,1440),concurrency=(1,4),timeout=(5,1800),retries=(0,3),wait=(0,300),limit=(1,200))
 ACTIVE=('queued','running','retry')
-SAMPLE='[SIM] ERROR VENC timeout frame=7'
+SAMPLE='ERROR VENC timeout frame=7'
 DEMO="""import sys,json
 text=sys.stdin.buffer.read().decode('utf8')
 data=json.loads(text.split('---DATA---\\n')[-1])
-hit=data.get('hit',8)
+hit=data.get('hit_line',data.get('hit',8))
 kind=data['kind']
-video=kind in ('编码超时','模拟编码超时')
+video=kind in ('编码超时','模拟编码超时','示例编码超时')
 out=json.dumps(dict(summary='【模拟】日志命中“'+kind+'”规则，需结合业务状态复核。',
     impact='暂不能确认是否丢帧或产生录像缺口。' if video else '当前片段不足以判断业务影响。',
     facts=[dict(text='采集日志中出现该规则对应的异常行。',lines=[hit])],
@@ -47,14 +47,20 @@ def redact(text):
     return text
 
 
-def config(db):
+def config(db,dev=True):
     row=db.execute("SELECT value FROM options WHERE key='agent'").fetchone()
-    return json.loads(row[0]) if row else DEFAULT.copy()
+    if row:
+        return json.loads(row[0])
+    cfg=DEFAULT.copy()
+    if not dev:
+        cfg['backend']='codex'
+    return cfg
 
 
-def validate(raw):
+def validate(raw,dev=True):
     c={k:raw[k] for k in DEFAULT}
-    if c['backend'] not in ('codex','claude','dsh','demo') or type(c['enabled'])!=bool:
+    allowed=('codex','claude','dsh','demo') if dev else ('codex','claude','dsh')
+    if c['backend'] not in allowed or type(c['enabled'])!=bool:
         raise ValueError('请选择支持的 Agent')
     if not isinstance(c['levels'],list) or not c['levels'] or not set(c['levels'])<=set(LEVELS):
         raise ValueError('请勾选至少一个等级')
@@ -158,23 +164,79 @@ def invoke(c,prompt,cancel,probe=False):
         out.seek(0)
         answer=out.read(65536).decode('utf8','replace').strip()
         if proc.returncode or not answer:
+            err.seek(0,os.SEEK_END)
+            err.seek(max(0,err.tell()-4096))
+            detail=redact(' '.join(err.read(4096).decode('utf8','replace').split()))[:260]
+            if detail:
+                raise RuntimeError(f'调用失败，退出码 {proc.returncode}：{detail}')
             raise RuntimeError('调用失败，退出码 '+str(proc.returncode)+'。请核对 CLI 版本、登录和权限。')
         return reports.scrub_response(answer)
 
 
+def compact_rows(rows,hit,limit=41):
+    if not rows:
+        return []
+    groups=[]
+    for row in rows:
+        key=row['line'].strip()
+        if groups and groups[-1][0]==key:
+            groups[-1][1].append(row)
+        else:
+            groups.append((key,[row]))
+    collapsed=[]
+    for _,items in groups:
+        if len(items)<3:
+            collapsed.extend(items)
+            continue
+        hit_idx=next((i for i,r in enumerate(items) if r['n']==hit),None)
+        keep=[0,len(items)-1] if hit_idx is None else list(dict.fromkeys((0,hit_idx,len(items)-1)))
+        prev=None
+        for idx in keep:
+            entry=dict(items[idx])
+            if prev is not None and idx-prev>1:
+                entry['omitted']=idx-prev-1
+            collapsed.append(entry)
+            prev=idx
+    if len(collapsed)<=limit:
+        return collapsed
+    pos=next((i for i,r in enumerate(collapsed) if r['n']==hit),None)
+    if pos is None:
+        return collapsed[:limit]
+    start=max(0,pos-(limit-1)//2)
+    end=start+limit
+    if end>len(collapsed):
+        end=len(collapsed)
+        start=max(0,end-limit)
+    sliced=collapsed[start:end]
+    if sliced and start>0 and 'omitted' in sliced[0]:
+        sliced[0]={k:v for k,v in sliced[0].items() if k!='omitted'}
+    return sliced
+
+
 def payload(lib,db,eid,c):
     if eid is None:
-        data=dict(kind='模拟编码超时',level='P1',rows=[dict(n=8,line=SAMPLE)])
+        data=dict(kind='示例编码超时',level='P1',hit_line=8,hits=1,rows=[dict(n=8,line=SAMPLE)])
     else:
         e=db.execute('SELECT * FROM events WHERE id=?',(eid,)).fetchone()
         if not e:
             raise ValueError('未找到事件')
         m=lib.store.runs[e['run']].snapshot()
-        rows=lib.search(db,dict(run=e['run'],start=max(1,e['n']-min(20,m.get('before',50))),
-                                end=e['n']+min(20,m.get('after',50))))
-        data=dict(kind=e['kind'],level=e['level'],hit=e['n'],model=m.get('model',''),
-                  firmware=m.get('firmware',''),hardware=m.get('hardware',''),
-                  rows=[dict(n=r['n'],ts=r['ts'],line=redact(r['line'])[:480]) for r in rows])
+        before=min(200,m.get('before',50))
+        after=min(200,m.get('after',50))
+        raw_rows=lib.search(db,dict(run=e['run'],start=max(1,e['n']-before),end=e['n']+after))
+        sanitized=[dict(n=r['n'],ts=r['ts'],line=redact(r['line'])[:480]) for r in raw_rows]
+        rows=compact_rows(sanitized,e['n'])
+        project_name=m.get('project','')
+        project_notes=''
+        if project_name:
+            prow=db.execute('SELECT config FROM projects WHERE name=?',(project_name,)).fetchone()
+            if prow:
+                project_notes=str(json.loads(prow[0]).get('notes','')).strip()[:1000]
+        data=dict(kind=e['kind'],level=e['level'],hit_line=e['n'],hits=e['hits'],
+                  first=e['first'],last=e['last'],project=project_name,model=m.get('model',''),
+                  firmware=m.get('firmware',''),hardware=m.get('hardware',''),rows=rows)
+        if project_notes:
+            data['project_notes']=project_notes
         if not any(row['n']==e['n'] for row in data['rows']):
             raise ValueError('缺少异常原文，未派发')
     for key,value in data.items():
@@ -196,6 +258,10 @@ class Dispatcher:
     def lib(self):
         return self.manager.lib
 
+    @property
+    def dev(self):
+        return self.manager.store.dev
+
     def attach(self):
         self.previews={}
         self.lib.enqueue=self.on_event
@@ -203,8 +269,10 @@ class Dispatcher:
             db.execute("UPDATE jobs SET state='failed',reason='服务中断，请核对后手动重试',finished=? WHERE state='running'",(time.time(),))
 
     def on_event(self,db,eid,meta,rule,ts):
-        c=config(db)
+        c=config(db,self.dev)
         if not c['enabled'] or rule['level'] not in c['levels']:
+            return
+        if c['backend']=='demo' and not self.dev:
             return
         if meta.get('sim',True) and c['backend']!='demo':
             return
@@ -226,7 +294,7 @@ class Dispatcher:
             now+(c['wait'] if source=='auto' else 0),reason)).lastrowid
 
     def status(self,db):
-        return dict(settings=config(db),error=self.error,
+        return dict(settings=config(db,self.dev),dev=self.dev,error=self.error,
                     counts={r[0]:r[1] for r in db.execute('SELECT state,count(*) FROM jobs GROUP BY state')},
                     rows=[dict(r) for r in db.execute('''SELECT id,event,device,category,level,backend,source,state,created,
                     started,finished,attempt,reason,(SELECT uid FROM reports WHERE job=jobs.id) report FROM jobs ORDER BY id DESC LIMIT 100''')])
@@ -234,9 +302,9 @@ class Dispatcher:
     def api(self,b):
         op=b.get('op')
         with self.lib.db() as db:
-            c=config(db)
+            c=config(db,self.dev)
             if op=='save':
-                updated=validate(b['settings'])
+                updated=validate(b['settings'],self.dev)
                 if updated['enabled']:
                     executable(updated)
                 if updated!=c:
@@ -247,7 +315,7 @@ class Dispatcher:
                         for cancel in self.running.values():
                             cancel.set()
             elif op=='detect':
-                target=validate(b['settings'])
+                target=validate(b['settings'],self.dev)
                 if target['backend']=='demo':
                     return dict(message='本机 Python 模拟程序可用')
                 return dict(message=invoke(target,'',threading.Event(),True)[:200]+' · '+executable(target)[-1])
@@ -261,6 +329,25 @@ class Dispatcher:
                     self.running[b['id']].set()
                 else:
                     db.execute("UPDATE jobs SET state='cancelled',payload='',finished=? WHERE id=? AND state IN ('queued','retry')",(time.time(),b['id']))
+            elif op=='delete':
+                jid=int(b['id'])
+                if jid in self.running:
+                    raise ValueError('任务正在执行，无法删除')
+                row=db.execute('SELECT state FROM jobs WHERE id=?',(jid,)).fetchone()
+                if not row:
+                    raise ValueError('没有此任务')
+                if row['state'] in ACTIVE:
+                    raise ValueError('进行中或排队中的任务请先取消再删除')
+                db.execute('UPDATE reports SET job=NULL WHERE job=?',(jid,))
+                db.execute('DELETE FROM jobs WHERE id=?',(jid,))
+            elif op=='prune':
+                ids=[r[0] for r in db.execute("""SELECT id FROM jobs WHERE state IN ('failed','cancelled','skipped')
+                    OR (source='test' AND state='done')""").fetchall()]
+                if ids:
+                    marks=','.join('?' for _ in ids)
+                    db.execute(f'UPDATE reports SET job=NULL WHERE job IN ({marks})',ids)
+                    db.execute(f'DELETE FROM jobs WHERE id IN ({marks})',ids)
+                return dict(self.status(db),deleted=len(ids))
             elif op in ('test','preview','manual','retry'):
                 eid=b.get('event')
                 if op=='test':
@@ -292,6 +379,8 @@ class Dispatcher:
                         raise ValueError('该事件已有任务正在处理')
                 if not c['enabled'] and eid:
                     raise ValueError('请先在 Agent 调度页面启用并保存配置')
+                if c['backend']=='demo' and not self.dev:
+                    raise ValueError('当前未启用开发模式，请在调度设置中选择外部 CLI')
                 if c['backend']!='demo' and not b.get('confirmed'):
                     raise ValueError('请确认调用外部 Agent')
                 executable(c)
@@ -306,7 +395,7 @@ class Dispatcher:
 
     def tick(self):
         with self.lib.db() as db:
-            c=config(db)
+            c=config(db,self.dev)
             while len(self.running)<c['concurrency']:
                 now=time.time()
                 row=db.execute("""SELECT j.* FROM jobs j LEFT JOIN evidence v ON v.event=j.event
@@ -318,6 +407,8 @@ class Dispatcher:
                 reason=''
                 if (not c['enabled'] and row['event']) or row['backend']!=c['backend']:
                     reason='调度配置已变更'
+                if row['backend']=='demo' and not self.dev:
+                    reason='未启用开发模式，不支持本地模拟'
                 if row['source']=='auto':
                     if db.execute('SELECT status FROM events WHERE id=?',(row['event'],)).fetchone()[0]=='误报':
                         reason='已标记为误报'

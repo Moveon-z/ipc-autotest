@@ -9,7 +9,7 @@ import re
 import sqlite3
 import threading
 
-from capture import stamp, ACTIVE, BAUDS, ALERT
+from capture import stamp, ACTIVE, BAUDS, ALERT, SIM
 
 STATES = ('待复核', '已确认', '误报', '暂缓')
 KINDS = {'kernel panic':'内核崩溃','out of memory':'内存耗尽',
@@ -97,6 +97,8 @@ class Library:
             config.update(name=name,baud=int(body['baud']),project=str(body.get('project',''))[:60],hardware=str(body.get('hardware',''))[:60])
             if config['baud'] not in BAUDS or config['encoding'] not in ('utf-8','gb18030') or not config['port']:
                 raise ValueError('请检查串口配置')
+            if config['port'] in SIM and not self.store.dev:
+                raise ValueError('当前未启用开发模式，不支持模拟串口')
             if body.get('editing'):
                 db.execute('UPDATE profiles SET config=? WHERE name=?',(json.dumps(config),name))
             else:
@@ -252,6 +254,25 @@ class Library:
                     if q.get(key):
                         conditions.append(key+'=?')
                         args.append(q[key])
+                if q.get('term'):
+                    conditions.append("instr(lower(name||' '||kind||' '||signature),lower(?))>0")
+                    args.append(q['term'][:100])
+                if q.get('from'):
+                    conditions.append('substr(last,1,10)>=?')
+                    args.append(q['from'][:10])
+                if q.get('to'):
+                    conditions.append('substr(last,1,10)<=?')
+                    args.append(q['to'][:10])
+                if q.get('hideFalse')=='1':
+                    conditions.append("status!='误报'")
+                if q.get('source') in ('sim','real'):
+                    want=q['source']=='sim'
+                    with self.store.lock:
+                        matched=[rid for rid,r in self.store.runs.items() if bool(r.snapshot().get('sim'))==want]
+                    if not matched:
+                        return dict(rows=[],more=False,limit=30)
+                    conditions.append('run IN ('+','.join('?' for _ in matched)+')')
+                    args.extend(matched)
             else:
                 from itertools import islice
                 rows=list(islice(self.search(db,q),101))

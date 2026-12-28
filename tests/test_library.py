@@ -22,7 +22,7 @@ class ArchiveTest(unittest.TestCase):
                 f.write((json.dumps([n,ts,line,alarm])+'\n').encode())
             meta=dict(self.profile,id='sample',state='done',offset=f.tell(),started='2026-12-27')
         (run/'meta.json').write_text(json.dumps(meta),encoding='utf8')
-        self.lib=Library(Store(self.root))
+        self.lib=Library(Store(self.root,dev=True))
         self.lib.sync()
 
     def test_lookup(self):
@@ -55,3 +55,18 @@ class ArchiveTest(unittest.TestCase):
         self.assertEqual(item['firmware'],'2.0')
         self.assertEqual(self.lib.store.runs['sample'].meta['firmware'],'1.0')
         self.assertEqual(len(self.lib.query('events',{})['rows']),3)
+
+    def test_profile_blocks_sim_without_dev(self):
+        prod=Library(Store(self.root,dev=False))
+        with self.assertRaises(ValueError):
+            prod.edit(dict(self.profile,name='A02'))
+
+    def test_event_filters(self):
+        self.lib.review(dict(id=1,author='QA',status='误报',note='noise'))
+        self.assertEqual(len(self.lib.query('events',dict(hideFalse='1'))['rows']),2)
+        self.assertEqual(len(self.lib.query('events',dict(term='编码超时'))['rows']),3)
+        self.assertEqual(len(self.lib.query('events',dict(term='不存在'))['rows']),0)
+        self.assertEqual(len(self.lib.query('events',{'from':'2026-12-27','to':'2026-12-27'})['rows']),3)
+        self.assertEqual(len(self.lib.query('events',{'from':'2026-12-28'})['rows']),0)
+        self.assertEqual(len(self.lib.query('events',dict(source='real'))['rows']),3)
+        self.assertEqual(len(self.lib.query('events',dict(source='sim'))['rows']),0)

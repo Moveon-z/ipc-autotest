@@ -72,7 +72,8 @@ class Handler(BaseHTTPRequestHandler):
             if url.path=='/agent':
                 return self.send_data(manager.dispatcher.api(body))
             if url.path=='/manage':
-                return self.send_data(dict(message=manager.action(body)))
+                result=manager.action(body)
+                return self.send_data(result if isinstance(result,dict) else dict(message=result))
             if url.path == '/start':
                 if manager.space()['critical']:
                     raise ValueError('空间不足，无法开始采集')
@@ -150,9 +151,9 @@ class Handler(BaseHTTPRequestHandler):
                 for row in rows:
                     row['ruleVersion']=row.pop('ruleSet',{}).get('version',0)
             return self.send_data(dict(runs=sorted(rows, key=lambda r:r['started'], reverse=True),
-                                       warnings=manager.warnings()+([manager.dispatcher.error] if manager.dispatcher.error else [])+store.warnings+[f"索引异常 {k} {v}" for k,v in lib.errors.copy().items()], folder=str(store.path)))
+                                       warnings=manager.warnings()+([manager.dispatcher.error] if manager.dispatcher.error else [])+store.warnings+[f"索引异常 {k} {v}" for k,v in lib.errors.copy().items()], folder=str(store.path), dev=store.dev))
         if url.path == '/ports':
-            return self.send_data(dict(sim=SIM, ports=ports(), baud=BAUDS))
+            return self.send_data(dict(sim=SIM if store.dev else [], ports=ports(), baud=BAUDS, dev=store.dev))
         if url.path == '/lines':
             return self.send_data(store.runs[q['id'][0]].read(int(q['cursor'][0])))
         if url.path == '/raw':
@@ -199,6 +200,7 @@ def main():
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--data', type=Path, default=None)
     parser.add_argument('--no-browser', action='store_true')
+    parser.add_argument('--dev', action='store_true', help='启用开发模式（含模拟采集、模拟串口与本地模拟 Agent）')
     args = parser.parse_args()
     url = f'http://127.0.0.1:{args.port}/'
     try:
@@ -207,7 +209,7 @@ def main():
         print('本机服务启动失败，请检查端口占用及权限', url, exc)
         raise
     folder,pointer=vault.location(args.data)
-    server.store = Store(folder)
+    server.store = Store(folder, dev=args.dev)
     server.library = Library(server.store)
     server.manager=vault.Vault(server,pointer)
     agent=server.manager.dispatcher=dispatch.Dispatcher(server.manager)
@@ -215,7 +217,8 @@ def main():
     scheduler.start()
     worker = threading.Thread(target=server.manager.worker,daemon=True)
     worker.start()
-    print('IPC 测试工作台', url, '关闭浏览器不影响采集。请保留此窗口，Ctrl+C 退出。', flush=True)
+    mode=' [开发模式]' if args.dev else ''
+    print('IPC 测试工作台'+mode, url, '关闭浏览器不影响采集。请保留此窗口，Ctrl+C 退出。', flush=True)
     if not args.no_browser:
         threading.Timer(0.4, webbrowser.open, args=(url,)).start()
     try:

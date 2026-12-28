@@ -4,6 +4,13 @@ let reportDoc,reportOffset=0,reportEvent='',reportSeq=0;
 const reportCode=uid=>'IPC-'+uid.slice(0,12).toUpperCase();
 const reportDate=t=>new Date(t*1000).toLocaleString('zh-CN',{hour12:false});
 const reportColor=s=>s==='需修正'?'failed':s==='已采纳'?'running':'pending';
+async function removeReport(uid,back=false){
+  if(!confirm('永久删除这份分析报告及其离线 HTML 文件？对应的异常事件和原始日志会保留。'))return;
+  const res=await api('/manage',{op:'delete_report',uid});
+  notify(res.message);
+  if(back)location.hash=reportEvent?'reports/event/'+reportEvent:'reports';
+  else await fetchReports();
+}
 async function reportRoute(id,line){
   const list=!id||id==='event';
   $('reportView').hidden=true;$('reportList').hidden=!list;
@@ -46,7 +53,7 @@ async function fetchReports(){
     source.append(make('small',reportKinds[r.format]));
     const status=make('span',r.status,'badge '+reportColor(r.status));
     const dl=make('a','下载');dl.href='/reports?uid='+r.uid+'&download=html';dl.download='';
-    cell(tr,title,device,reportDate(r.created),source,status,actions(button('查看报告',()=>location.hash='reports/'+r.uid),dl));
+    cell(tr,title,device,reportDate(r.created),source,status,actions(button('查看报告',()=>location.hash='reports/'+r.uid),dl,button('删除',()=>removeReport(r.uid),'danger')));
     box.append(tr);
   }
   if(!data.rows.length){
@@ -84,6 +91,7 @@ function showReport(d){
   $('openLog').onclick=()=>location.hash='archive/'+d.run+'/'+d.line;
   const traceBox=$('evidenceRows');traceBox.replaceChildren();
   for(const row of d.rows){
+    if(row.omitted)traceBox.append(make('div','… 已折叠 '+row.omitted+' 条内容相同的重复行 …','omitted'));
     const el=make('div','',row.n===d.line?'target':'');el.id='proof-'+row.n;
     el.append(make('time','#'+row.n+'  '+row.ts.slice(11,23)+'  '),document.createTextNode(row.line));
     traceBox.append(el);
@@ -134,6 +142,7 @@ $('reportClear').onclick=guard(()=>{$('reportFilters').reset();reportOffset=0;if
 $('reportPrev').onclick=guard(()=>{reportOffset-=25;return fetchReports()});
 $('reportNext').onclick=guard(()=>{reportOffset+=25;return fetchReports()});
 $('reportReload').onclick=guard(fetchReports);
+$('deleteReport').onclick=guard(()=>reportDoc&&removeReport(reportDoc.uid,true));
 $('reportBack').onclick=()=>location.hash=reportEvent?'reports/event/'+reportEvent:'reports';
 setInterval(()=>{
   if(page==='reports'&&!$('reportList').hidden&&!document.hidden&&!$('reports').contains(document.activeElement))

@@ -98,6 +98,7 @@ def ensure_complete(r):
 
 def project(data):
     result={k:str(data.get(k,'')).strip()[:60] for k in ('name','model','hardware','firmware')}
+    result['notes']=str(data.get('notes','')).strip()[:1000]
     if not result['name']:
         raise ValueError('请填写项目名称')
     return result
@@ -140,7 +141,7 @@ class Vault:
             self.dispatcher.attach()
 
     def switch(self,folder):
-        store=Store(folder)
+        store=Store(folder,dev=self.store.dev)
         lib=Library(store)
         if store.warnings:
             raise ValueError('目标目录校验失败')
@@ -268,7 +269,7 @@ class Vault:
                 reports.export_records(db,z,rid)
                 if not rid:
                     from dispatch import config
-                    settings=config(db)
+                    settings=config(db,self.store.dev)
                     manifest['dispatcher']=dict(settings,enabled=False,path='')
                     with z.open('jobs.jsonl','w',force_zip64=True) as stream:
                         for row in db.execute('''SELECT j.id,j.device,j.category,j.level,j.backend,j.source,j.state,
@@ -433,7 +434,7 @@ class Vault:
                         for row in src.execute('SELECT * FROM projects'):
                             if row[0]==expected[key]['meta'].get('project'):
                                 db.execute('INSERT OR IGNORE INTO projects VALUES(?,?)',tuple(row))
-                        run=Store(self.root).runs[key]
+                        run=Store(self.root,dev=self.store.dev).runs[key]
                         for row in src.execute('SELECT * FROM events'):
                             eid=db.execute('INSERT INTO events(run,name,kind,signature,first,last,n,hits,status,level,rule,revision) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',tuple(row)[1:]).lastrowid
                             for report in src.execute('SELECT document,notes FROM reports WHERE event=?',(row[0],)):
@@ -472,6 +473,115 @@ class Vault:
             del self.store.runs[key]
             shutil.rmtree(tomb)
 
+    def delete_preview(self,ids):
+        uniq=list(dict.fromkeys(ids))
+        if not uniq:
+            raise ValueError('请选择要删除的任务')
+        items=[]
+        with self.lib.db() as db:
+            for key in uniq:
+                r=self.store.runs.get(key)
+                if not r:
+                    raise ValueError('找不到任务：'+str(key))
+                m=r.snapshot()
+                if m['state'] in ACTIVE:
+                    raise ValueError(f'任务 {m["name"]} 正在采集，请先结束采集')
+                if db.execute("""SELECT 1 FROM jobs j JOIN events e ON e.id=j.event
+                    WHERE e.run=? AND j.state IN ('queued','running','retry')""",(key,)).fetchone():
+                    raise ValueError(f'任务 {m["name"]} 有正在处理的 Agent 任务，请先等待完成或取消')
+                events=db.execute('SELECT count(*) FROM events WHERE run=?',(key,)).fetchone()[0]
+                reps=db.execute('SELECT count(*) FROM reports r JOIN events e ON e.id=r.event WHERE e.run=?',(key,)).fetchone()[0]
+                parts=segments.files(r.path,'raw')+segments.files(r.path,'lines')
+                size=sum(f.stat().st_size for f in parts)
+                guarded=(not m.get('sim')) and bool(events or m.get('alerts') or m.get('pinned') or reps)
+                items.append(dict(id=key,name=m['name'],started=m['started'],sim=bool(m.get('sim')),
+                                  state=m['state'],events=events,reports=reps,size=size,
+                                  pinned=bool(m.get('pinned')),guarded=guarded))
+        return dict(items=items,events=sum(i['events'] for i in items),reports=sum(i['reports'] for i in items),
+                    size=sum(i['size'] for i in items),guarded=any(i['guarded'] for i in items))
+
+    def delete_runs(self,ids,force=False):
+        summary=self.delete_preview(ids)
+        if summary['guarded'] and not force:
+            raise ValueError('所选包含含异常、报告或已保护的实机任务，请勾选二次确认后再删除')
+        uids=[]
+        tombs=[]
+        with self.store.lock:
+            with self.lib.db() as db:
+                for item in summary['items']:
+                    key=item['id']
+                    r=self.store.runs[key]
+                    if r.snapshot()['state'] in ACTIVE:
+                        raise ValueError('任务正在采集，无法删除')
+                    if r.path.parent!=self.root or r.path.is_symlink():
+                        raise ValueError('任务路径无效')
+                    eids=[row[0] for row in db.execute('SELECT id FROM events WHERE run=?',(key,)).fetchall()]
+                    if eids:
+                        marks=','.join('?' for _ in eids)
+                        uids.extend(row[0] for row in db.execute(f'SELECT uid FROM reports WHERE event IN ({marks})',eids).fetchall())
+                        db.execute(f'DELETE FROM reports WHERE event IN ({marks})',eids)
+                        db.execute(f'DELETE FROM jobs WHERE event IN ({marks})',eids)
+                        db.execute(f'DELETE FROM reviews WHERE event IN ({marks})',eids)
+                        db.execute(f'DELETE FROM evidence WHERE event IN ({marks})',eids)
+                        db.execute(f'DELETE FROM events WHERE id IN ({marks})',eids)
+                    db.execute('DELETE FROM offsets WHERE run=?',(key,))
+                    db.execute('DELETE FROM marks WHERE run=?',(key,))
+                    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='logs'").fetchone():
+                        db.execute('DELETE FROM logs WHERE run=?',(key,))
+                    tomb=self.root/('.purge-'+key+'-'+uuid.uuid4().hex[:6])
+                    if r.path.exists():
+                        r.path.rename(tomb)
+                        tombs.append(tomb)
+            for item in summary['items']:
+                key=item['id']
+                self.store.runs.pop(key,None)
+                self.lib.errors.pop(key,None)
+                inc=self.root/'incidents'/key
+                if inc.is_dir() and not inc.is_symlink():
+                    shutil.rmtree(inc,ignore_errors=True)
+        for tomb in tombs:
+            shutil.rmtree(tomb,ignore_errors=True)
+        for uid in uids:
+            f=self.root/'reports'/(uid+'.html')
+            if f.is_file() and not f.is_symlink():
+                f.unlink(missing_ok=True)
+        return f'已永久删除 {len(summary["items"])} 个采集任务'
+
+    def delete_events(self,ids):
+        uniq=list(dict.fromkeys(int(i) for i in ids))
+        if not uniq:
+            raise ValueError('请选择要删除的异常事件')
+        uids=[]
+        incidents=[]
+        with self.lib.db() as db:
+            marks=','.join('?' for _ in uniq)
+            rows=db.execute(f'SELECT id,run,n FROM events WHERE id IN ({marks})',uniq).fetchall()
+            if not rows:
+                raise ValueError('未找到选中的异常事件')
+            found=[r['id'] for r in rows]
+            fmarks=','.join('?' for _ in found)
+            if db.execute(f"SELECT 1 FROM jobs WHERE event IN ({fmarks}) AND state IN ('queued','running','retry')",found).fetchone():
+                raise ValueError('选中的事件仍有正在处理的 Agent 任务，请先等待完成或取消')
+            uids=[r[0] for r in db.execute(f'SELECT uid FROM reports WHERE event IN ({fmarks})',found).fetchall()]
+            incidents=[(r['run'],r['n']) for r in rows]
+            db.execute(f'DELETE FROM reports WHERE event IN ({fmarks})',found)
+            db.execute(f'DELETE FROM jobs WHERE event IN ({fmarks})',found)
+            db.execute(f'DELETE FROM reviews WHERE event IN ({fmarks})',found)
+            db.execute(f'DELETE FROM evidence WHERE event IN ({fmarks})',found)
+            db.execute(f'DELETE FROM events WHERE id IN ({fmarks})',found)
+        for uid in uids:
+            f=self.root/'reports'/(uid+'.html')
+            if f.is_file() and not f.is_symlink():
+                f.unlink(missing_ok=True)
+        for rid,line in incidents:
+            folder=self.root/'incidents'/rid
+            snap=folder/(str(line)+'.json')
+            if snap.is_file() and not snap.is_symlink():
+                snap.unlink(missing_ok=True)
+            if folder.is_dir() and not folder.is_symlink() and not any(folder.iterdir()):
+                folder.rmdir()
+        return f'已删除 {len(found)} 起异常事件'
+
     def action(self,body,upload=None):
         op=body['op']
         if op in ('restore','move') and hasattr(self,'dispatcher'):
@@ -495,6 +605,22 @@ class Vault:
                 run.meta['pinned']=bool(body['value'])
                 run.save()
             return '保护状态已更新'
+        if op=='delete_preview':
+            return self.delete_preview(body.get('ids',[]))
+        if op=='delete_runs':
+            return self.delete_runs(body.get('ids',[]),bool(body.get('force')))
+        if op=='clean_sim':
+            if not self.store.dev:
+                raise ValueError('当前未启用开发模式')
+            sim_ids=[rid for rid,r in self.store.runs.items() if r.snapshot().get('sim') and r.snapshot()['state'] not in ACTIVE]
+            if not sim_ids:
+                return '没有可清理的已结束模拟任务'
+            return self.delete_runs(sim_ids,True)
+        if op=='delete_events':
+            return self.delete_events(body.get('ids',[]))
+        if op=='delete_report':
+            reports.delete(self.lib,body['uid'])
+            return '分析报告已删除'
         if not self.idle():
             raise ValueError('请先结束所有采集任务，再执行此操作')
         self.sync()

@@ -10,7 +10,9 @@ from capture import stamp
 CONTRACT = """
 请只返回一个 JSON 对象，不加解释或代码围栏，格式如下。所有说明使用中文。
 {"summary":"现象概述","impact":"影响或未知","facts":[{"text":"可由原文支持的事实","lines":[8]}],"hypotheses":[{"text":"待验证的原因","basis":"依据及不确定性"}],"missing":["缺失信息"],"actions":["下一步只读排查建议"]}
-事实必须引用输入 rows 中真实存在的行号，示例中的 8 不可直接套用。没有证据时留空数组。不要编造版本、复现条件或故障原因。"""
+说明：
+1. 本任务分析的是 IPC（网络摄像头）设备串口日志。输入 JSON 中 hit_line 为本次事件首次触发的行号（非次数），hits 为已归并命中次数；若某行带 omitted 字段，表示与上一保留行之间折叠了若干条内容相同的连续重复行；若提供 project_notes，可作为该项目平台与错误码参考（仍需与日志原文核对）。
+2. facts 仅列出能直接由输入 rows 原文支持的事实，每条 fact 的 lines 必须至少引用 1 个 rows 中真实存在的行号，不可留空数组，不要把无行号的元数据单独写入 facts。示例中的 8 不可直接套用；若完全没有可引用行号的事实，整个 facts 留空数组 []。不要编造版本、复现条件或故障原因。"""
 STATES = ('待复核','已采纳','需修正')
 KINDS = {'structured':'结构化','text':'文本回执','invalid':'待核对','legacy':'历史回执'}
 AGENTS = {'codex':'Codex','claude':'Claude Code','dsh':'DeepSeek Harness','demo':'本地模拟'}
@@ -177,6 +179,17 @@ def review(lib,body):
                    (json.dumps(doc['notes'],ensure_ascii=False),status,doc['uid']))
 
 
+def delete(lib,uid):
+    if not isinstance(uid,str) or not re.fullmatch('[a-f0-9]{32}',uid):
+        raise ValueError('报告编号无效')
+    with lib.db() as db:
+        if not db.execute('DELETE FROM reports WHERE uid=?',(uid,)).rowcount:
+            raise ValueError('未找到这份报告')
+    html_file=lib.store.path/'reports'/(uid+'.html')
+    if html_file.is_file() and not html_file.is_symlink():
+        html_file.unlink(missing_ok=True)
+
+
 def title(doc):
     return 'IPC-'+doc['uid'][:12].upper()
 
@@ -195,7 +208,7 @@ def render(doc):
     body=['<!doctype html><html lang="zh-CN"><meta charset="utf-8">',
           '<meta name="viewport" content="width=device-width,initial-scale=1">',
           '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">',
-          '<title>'+esc(title(doc))+'</title><style>body{color:#17324a;max-width:900px;margin:32px auto;padding:0 24px;font:15px/1.65 system-ui;overflow-wrap:anywhere}h2{color:#00766b;font-size:18px;border-bottom:1px solid #cbdadc;padding-top:12px}dl{display:grid;grid-template-columns:9em 1fr}dt{color:#516b7e}dd{margin:0}pre{padding:12px;background:#f1f5f9;white-space:pre-wrap;overflow-wrap:anywhere}li{margin-bottom:8px}a{color:#006c64}</style>',
+          '<title>'+esc(title(doc))+'</title><style>body{color:#17324a;max-width:900px;margin:32px auto;padding:0 24px;font:15px/1.65 system-ui;overflow-wrap:anywhere}h2{color:#00766b;font-size:18px;border-bottom:1px solid #cbdadc;padding-top:12px}dl{display:grid;grid-template-columns:9em 1fr}dt{color:#516b7e}dd{margin:0}pre{padding:12px;background:#f1f5f9;white-space:pre-wrap;overflow-wrap:anywhere}li{margin-bottom:8px}a{color:#006c64}.omitted{color:#516b7e;font-size:13px;font-style:italic;margin:4px 0}</style>',
           '<h1>'+heading+'</h1>']
     if doc['backend']=='demo':
         body.append('<b>本地模拟报告，仅用于验证流程，未调用模型。</b>')
@@ -215,6 +228,8 @@ def render(doc):
         body.append('<h2>需要核对</h2><p>'+esc(doc['warning'])+'</p>')
     body.append('<h2>提交时的日志片段</h2>')
     for r in doc['rows']:
+        if r.get('omitted'):
+            body.append('<p class="omitted">… 已折叠 %d 条内容相同的重复行 …</p>'%(r['omitted'],))
         body.append('<pre id="l%d">#%d  %s  %s</pre>'%(r['n'],r['n'],esc(r['ts']),esc(r['line'])))
     body.append('<h2>人工复核记录</h2>')
     for r in doc['notes']:
@@ -260,7 +275,7 @@ def import_records(db,z,jobmap):
             if not event or not re.fullmatch('[a-f0-9]{32}',doc['uid']) or doc['version']!=1:
                 raise ValueError('报告与事件无法对应')
             rows=doc['rows']
-            if not isinstance(rows,list) or len(rows)>41 or any(type(r['n'])!=int or not isinstance(r['line'],str) for r in rows):
+            if not isinstance(rows,list) or len(rows)>41 or any(type(r['n'])!=int or not isinstance(r['line'],str) or ('omitted' in r and (type(r['omitted'])!=int or r['omitted']<1)) for r in rows):
                 raise ValueError('报告证据格式错误')
             if any(n['status'] not in STATES for n in notes):
                 raise ValueError('报告复核状态无效')

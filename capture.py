@@ -161,8 +161,9 @@ class Run:
 
 
 class Store:
-    def __init__(self, directory):
+    def __init__(self, directory, dev=False):
         self.path = directory
+        self.dev = bool(dev)
         self.policy = {}
         self.rules = dict(version=1,items=rules.DEFAULT)
         directory.mkdir(parents=True, exist_ok=True)
@@ -196,6 +197,8 @@ class Store:
             raise ValueError('设备编号请使用中英文、数字、空格、点、横线或下划线')
         if baud not in BAUDS or enc not in ('utf-8', 'gb18030'):
             raise ValueError('串口参数不支持')
+        if port in SIM and not self.dev:
+            raise ValueError('当前未启用开发模式，不支持模拟串口')
         if port not in SIM and port not in ports():
             raise ValueError('未找到该串口，请重新检测')
         with self.lock:
